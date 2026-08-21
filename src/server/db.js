@@ -767,6 +767,41 @@ export const db = {
     if (error && !isMissingTableError(error)) throwOnError(error, 'recordActivity')
   },
 
+  // Stores first-touch acquisition for a new user: where they came from (referrer), the URL
+  // they landed on, and any UTM campaign tags. Kept in a separate added-after-launch table so
+  // a missing table degrades to a no-op and never blocks sign-up. First write wins
+  // (ignoreDuplicates) so the original source is preserved across later visits.
+  async recordAcquisition(userId, acq = {}) {
+    if (!userId) return
+    const row = {
+      user_id: userId,
+      referrer: acq.referrer || null,
+      landing_url: acq.landingUrl || null,
+      utm_source: acq.utmSource || null,
+      utm_medium: acq.utmMedium || null,
+      utm_campaign: acq.utmCampaign || null,
+      created_at: new Date().toISOString(),
+    }
+    const { error } = await supabase
+      .from('user_acquisition')
+      .upsert(row, { onConflict: 'user_id', ignoreDuplicates: true })
+    if (error && !isMissingTableError(error)) throwOnError(error, 'recordAcquisition')
+  },
+
+  // Records that a user (registered or anonymous) viewed a company, building a per-user set of
+  // the companies they've looked at. One row per (user_id, company_id) — distinct set, first
+  // view kept. Separate added-after-launch table, best-effort so a missing table is a no-op.
+  async recordCompanyViewByUser(userId, companyId) {
+    if (!userId || !companyId) return
+    const { error } = await supabase
+      .from('user_company_views')
+      .upsert(
+        { user_id: userId, company_id: companyId, created_at: new Date().toISOString() },
+        { onConflict: 'user_id,company_id', ignoreDuplicates: true }
+      )
+    if (error && !isMissingTableError(error)) throwOnError(error, 'recordCompanyViewByUser')
+  },
+
   // Computes the full admin analytics payload for the last `days` days. Action counts and
   // growth are derived from the existing tables' created_at timestamps (no duplicate
   // logging); DAU/WAU/MAU come from the user_activity ping table. Anonymous vs registered

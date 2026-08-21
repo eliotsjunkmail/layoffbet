@@ -403,8 +403,10 @@ export const CompanyPage = () => {
   useEffect(() => {
     if (company) {
       markCompanyVisited(company.id)
-      // Record a click/view for per-company analytics (best-effort, once per company visit).
-      api.recordCompanyView(company.id)
+      // Record a click/view for per-company analytics, attributed to the current viewer
+      // (registered id, else the anonymous id) so we build a per-user set of viewed companies.
+      const viewerId = currentUser?.id || (typeof window !== 'undefined' ? localStorage.getItem('lb-anon-user-id') : null) || undefined
+      api.recordCompanyView(company.id, viewerId)
     }
   }, [company?.id])
 

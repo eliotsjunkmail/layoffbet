@@ -1,4 +1,5 @@
 import type { User, Comment, CompanySuggestion, ModerationItem, ModerationContentType } from '../types'
+import { getAcquisition } from '../utils/acquisition'
 
 // Use relative URLs in production (same origin)
 // In development, this will fail because frontend is on 5174 and API is on 3000
@@ -14,7 +15,7 @@ export const api = {
       const response = await fetch(`${API_BASE}/api/users/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, anonUserId }),
+        body: JSON.stringify({ username, password, anonUserId, acquisition: getAcquisition() }),
       })
       console.log('[API] Register response status:', response.status)
       if (!response.ok) {
@@ -47,7 +48,7 @@ export const api = {
     const response = await fetch(`${API_BASE}/api/users/anonymous`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ anonUserId }),
+      body: JSON.stringify({ anonUserId, acquisition: getAcquisition() }),
     })
     if (!response.ok) {
       throw new Error('Failed to create anonymous user')
@@ -327,10 +328,15 @@ export const api = {
     }
   },
 
-  // Best-effort company page view/click, feeds per-company analytics. Never throws.
-  recordCompanyView: async (companyId: string) => {
+  // Best-effort company page view/click, feeds per-company analytics. Passing the viewer's id
+  // also records the company against that user's view history. Never throws.
+  recordCompanyView: async (companyId: string, userId?: string) => {
     try {
-      await fetch(`${API_BASE}/api/companies/${companyId}/view`, { method: 'POST' })
+      await fetch(`${API_BASE}/api/companies/${companyId}/view`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: userId || null }),
+      })
     } catch {
       /* ignore — view count is non-critical */
     }

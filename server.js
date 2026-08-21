@@ -593,7 +593,7 @@ app.post('/api/admin/analytics/detail', async (req, res) => {
 // ===== USERS =====
 app.post('/api/users/register', async (req, res) => {
   try {
-    const { username, password, anonUserId } = req.body
+    const { username, password, anonUserId, acquisition } = req.body
     if (!username || !password) return res.status(400).json({ error: 'Missing fields' })
 
     const existing = await db.getUserByUsername(username)
@@ -628,6 +628,8 @@ app.post('/api/users/register', async (req, res) => {
         await db.updateUser(anonUser.id, { migrated: true, migratedToUserId: user.id })
       }
     }
+    // Carry first-touch acquisition onto the (possibly newly upgraded) account. Best-effort.
+    if (acquisition) await db.recordAcquisition(user.id, acquisition).catch(() => {})
     res.json(user)
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -698,7 +700,7 @@ app.get('/api/next-anon-id', async (req, res) => {
 
 app.post('/api/users/anonymous', async (req, res) => {
   try {
-    const { anonUserId } = req.body
+    const { anonUserId, acquisition } = req.body
     console.log('[API /api/users/anonymous] Request received', { anonUserId })
 
     if (anonUserId) {
@@ -735,6 +737,9 @@ app.post('/api/users/anonymous', async (req, res) => {
           displayName: anonUsername,
         })
         console.log(`[API /api/users/anonymous] SUCCESS: Created user ${anonUsername} (id=${user.id})`)
+        // Store first-touch acquisition (referrer / landing URL / UTM). Best-effort: never
+        // let analytics tracking fail the sign-up.
+        if (acquisition) await db.recordAcquisition(user.id, acquisition).catch(() => {})
         return res.json(user)
       } catch (err) {
         lastError = err
@@ -1186,6 +1191,10 @@ app.get('/api/companies', async (req, res) => {
 app.post('/api/companies/:id/view', async (req, res) => {
   try {
     await db.incrementCompanyViews(req.params.id)
+    // Also record the view against the viewer (registered or anonymous) so we can build a
+    // per-user set of the companies they've looked at. Best-effort.
+    const { userId } = req.body || {}
+    if (userId) await db.recordCompanyViewByUser(userId, req.params.id).catch(() => {})
     res.json({ ok: true })
   } catch (err) {
     res.status(500).json({ error: err.message })

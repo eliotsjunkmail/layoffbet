@@ -8,6 +8,7 @@ import { CompanyLogo } from './components/CompanyLogo'
 import { AddCompanyModal } from './components/AddCompanyModal'
 import { CompanyCreatedModal } from './components/CompanyCreatedModal'
 import { CompanyCodePrompt, requiredCompanyCode, isCompanyUnlocked } from './components/CompanyCodePrompt'
+import { getAcquisition } from './utils/acquisition'
 import type { ReactNode } from 'react'
 
 const API_BASE = ''
@@ -509,7 +510,7 @@ const SiteGate = ({ children }: { children: ReactNode }) => {
 
         // Create a fresh anonymous user server-side (handles sequential numbering atomically)
         console.log('[Gate] Sending POST request to /api/users/anonymous...')
-        const res = await fetch(`${API_BASE}/api/users/anonymous`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) })
+        const res = await fetch(`${API_BASE}/api/users/anonymous`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acquisition: getAcquisition() }) })
         console.log('[Gate] Response status:', res.status, res.statusText)
 
         let data
