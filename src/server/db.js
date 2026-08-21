@@ -813,14 +813,18 @@ export const db = {
     const [users, events, bets, comments, companies] = await Promise.all([
       this.getUsers(), this.getEvents(), this.getBets(), this.getComments(), this.getCompanies(),
     ])
-    const [chatRows, favRows, activityRows] = await Promise.all([
+    const [chatRows, favRows, activityRows, acqRows, viewRows] = await Promise.all([
       fetchAllRows(() => supabase.from('chat_messages').select('user_id, created_at, company_id'), 'getAnalytics:chat', { safe: true }),
       fetchAllRows(() => supabase.from('favorites').select('*'), 'getAnalytics:favorites', { safe: true }),
       fetchAllRows(() => supabase.from('user_activity').select('user_id, is_anonymous, active_date'), 'getAnalytics:activity', { safe: true }),
+      fetchAllRows(() => supabase.from('user_acquisition').select('user_id, referrer, utm_source'), 'getAnalytics:acquisition', { safe: true }),
+      fetchAllRows(() => supabase.from('user_company_views').select('user_id, company_id'), 'getAnalytics:companyViews', { safe: true }),
     ])
     const chat = (chatRows || []).map(fromDb) // -> { userId, createdAt }
     const favorites = favRows || []
     const activity = activityRows || []
+    const acquisition = acqRows || []
+    const companyViews = viewRows || []
 
     const dayKey = (iso) => { try { return new Date(iso).toISOString().slice(0, 10) } catch { return null } }
     const todayKey = new Date().toISOString().slice(0, 10)
@@ -961,15 +965,33 @@ export const db = {
     for (const m of chat) if (m.companyId) ensureCo(m.companyId).chatMessages++
     for (const f of favorites) if (f.company_id) ensureCo(f.company_id).favorites++
 
+    // Distinct users who viewed each company (per-user view tracking). The table already holds
+    // one row per (user_id, company_id), so a plain count per company is the unique-viewer count.
+    const viewersByCompany = {}
+    for (const v of companyViews) if (v.company_id) viewersByCompany[v.company_id] = (viewersByCompany[v.company_id] || 0) + 1
+
     const companyStats = companies.map(c => {
       const s = perCompany[c.id] || { events: 0, bets: 0, comments: 0, chatMessages: 0, favorites: 0 }
-      return { id: c.id, name: c.name, slug: c.slug, clicks: c.viewCount || 0, shares: c.shareCount || 0, ...s }
+      return { id: c.id, name: c.name, slug: c.slug, clicks: c.viewCount || 0, shares: c.shareCount || 0, viewers: viewersByCompany[c.id] || 0, ...s }
     }).sort((a, b) => b.clicks - a.clicks)
+
+    // Acquisition: how users first found the site. Group by a normalized source — the UTM
+    // source when tagged, otherwise the referrer's host, otherwise "direct" (no referrer).
+    const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null } }
+    const sourceOf = (a) => (a.utm_source && String(a.utm_source).trim()) || hostOf(a.referrer) || 'direct'
+    const bySource = {}
+    for (const a of acquisition) { const s = sourceOf(a); bySource[s] = (bySource[s] || 0) + 1 }
+    const trafficSources = Object.entries(bySource)
+      .map(([source, count]) => ({ source, count }))
+      .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
 
     return {
       generatedAt: new Date().toISOString(),
       rangeDays: window,
       hasActivityData: activity.length > 0,
+      trafficSources,
+      hasAcquisitionData: acquisition.length > 0,
+      companyViewsTracked: companyViews.length,
       totals: {
         totalUsers: liveAnon.length + registered.length,
         anonymousUsers: liveAnon.length,
@@ -1077,6 +1099,37 @@ export const db = {
       ])
       const coName = new Map(companies.map(c => [c.id, c.name]))
       const items = (rows || []).map((f, i) => ({ id: `${f.user_id}:${f.company_id}:${i}`, primary: coName.get(f.company_id) || f.company_id, secondary: nameOf(userById.get(f.user_id), f.user_id) }))
+      return cap(items)
+    }
+
+    // Users acquired from a given traffic source (e.g. "traffic:google" or "traffic:direct").
+    if (metric.startsWith('traffic:')) {
+      const source = metric.slice('traffic:'.length)
+      const acq = await fetchAllRows(() => supabase.from('user_acquisition').select('user_id, referrer, landing_url, utm_source, utm_medium, utm_campaign, created_at'), 'detail:acquisition', { safe: true })
+      const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null } }
+      const sourceOf = (a) => (a.utm_source && String(a.utm_source).trim()) || hostOf(a.referrer) || 'direct'
+      const items = (acq || []).filter(a => sourceOf(a) === source)
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+        .map(a => {
+          const u = userById.get(a.user_id)
+          const camp = [a.utm_medium, a.utm_campaign].filter(Boolean).join(' / ')
+          const via = a.referrer || a.landing_url || ''
+          return { id: a.user_id, primary: nameOf(u, a.user_id), secondary: `${kindOf(u)}${camp ? ` · ${camp}` : ''}${via ? ` · ${via}` : ''} · ${fmtDate(a.created_at)}` }
+        })
+      return cap(items)
+    }
+
+    // Per-user company views: one item per (user viewed company). Searchable by username or
+    // company in the modal, so an admin can see everything one user looked at, or everyone who
+    // looked at one company.
+    if (metric === 'companyViews') {
+      const [rows, companies] = await Promise.all([
+        fetchAllRows(() => supabase.from('user_company_views').select('user_id, company_id, created_at'), 'detail:companyViews', { safe: true }),
+        this.getCompanies(),
+      ])
+      const coName = new Map(companies.map(c => [c.id, c.name]))
+      const items = (rows || []).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+        .map((v, i) => ({ id: `${v.user_id}:${v.company_id}:${i}`, primary: `${nameOf(userById.get(v.user_id), v.user_id)} → ${coName.get(v.company_id) || v.company_id}`, secondary: `${kindOf(userById.get(v.user_id))} · ${fmtDate(v.created_at)}` }))
       return cap(items)
     }
 

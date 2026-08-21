@@ -7,7 +7,8 @@ import { api } from '../services/api'
 
 // ---- payload shape (mirrors db.getAnalytics) ----
 interface Split { anonymous: number; registered: number }
-interface CompanyStat { id: string; name: string; slug: string; clicks: number; shares: number; events: number; bets: number; comments: number; chatMessages: number; favorites: number }
+interface CompanyStat { id: string; name: string; slug: string; clicks: number; shares: number; viewers: number; events: number; bets: number; comments: number; chatMessages: number; favorites: number }
+interface TrafficSource { source: string; count: number }
 interface ActionWindow {
   totals: { events: number; bets: number; comments: number; chatMessages: number; favorites: number; shares: number; pageViews: number }
   byType: { events: Split; bets: Split; comments: Split; chatMessages: Split; favorites: Split; shares: Split }
@@ -23,6 +24,9 @@ interface Analytics {
   actionTotalsByType: { events: Split; bets: Split; comments: Split; chatMessages: Split; favorites: Split; shares: Split }
   actionWindows?: Record<string, ActionWindow>
   totalPageViews?: number
+  trafficSources?: TrafficSource[]
+  hasAcquisitionData?: boolean
+  companyViewsTracked?: number
   series: {
     newUsers: { date: string; anonymous: number; registered: number }[]
     actions: { date: string; events: number; bets: number; comments: number; chatMessages: number }[]
@@ -319,9 +323,10 @@ const DetailModal = ({ title, metric, days, username, password, onClose }: { tit
 }
 
 // ---- per-company stats: sortable, filterable, scrollable table ----
-type CompCol = 'clicks' | 'shares' | 'events' | 'bets' | 'comments' | 'chatMessages' | 'favorites'
+type CompCol = 'clicks' | 'viewers' | 'shares' | 'events' | 'bets' | 'comments' | 'chatMessages' | 'favorites'
 const COMP_COLS: { key: CompCol; label: string }[] = [
-  { key: 'clicks', label: 'Clicks' },
+  { key: 'clicks', label: 'Views' },
+  { key: 'viewers', label: 'Viewers' },
   { key: 'shares', label: 'Shares' },
   { key: 'events', label: 'Events' },
   { key: 'bets', label: 'Bets' },
@@ -515,8 +520,37 @@ export const UserAnalytics = () => {
             )
           })()}
 
+          {/* Traffic sources — how users first found the site (UTM source, else referrer host,
+              else direct). Click a source to see the users acquired from it. */}
+          <ChartCard title="Traffic Sources">
+            {data.trafficSources && data.trafficSources.length > 0 ? (
+              <RankBars
+                onSelect={(metric, label) => setDetail({ metric, title: label })}
+                rows={data.trafficSources.map(t => ({
+                  label: t.source,
+                  value: t.count,
+                  metric: `traffic:${t.source}`,
+                }))}
+              />
+            ) : (
+              <div className="py-6 text-center text-xs text-gray-400 dark:text-slate-500">
+                No acquisition data yet. New visitors' referrer / UTM source are recorded from when tracking went live.
+              </div>
+            )}
+          </ChartCard>
+
           {/* Per-company breakdown */}
-          <ChartCard title="Stats by Company">
+          <ChartCard
+            title="Stats by Company"
+            right={
+              <button
+                onClick={() => setDetail({ metric: 'companyViews', title: 'Per-user company views' })}
+                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Per-user views <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            }
+          >
             <CompanyTable rows={data.companyStats || []} />
           </ChartCard>
 
