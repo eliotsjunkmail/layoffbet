@@ -817,8 +817,8 @@ export const db = {
       fetchAllRows(() => supabase.from('chat_messages').select('user_id, created_at, company_id'), 'getAnalytics:chat', { safe: true }),
       fetchAllRows(() => supabase.from('favorites').select('*'), 'getAnalytics:favorites', { safe: true }),
       fetchAllRows(() => supabase.from('user_activity').select('user_id, is_anonymous, active_date'), 'getAnalytics:activity', { safe: true }),
-      fetchAllRows(() => supabase.from('user_acquisition').select('user_id, referrer, utm_source'), 'getAnalytics:acquisition', { safe: true }),
-      fetchAllRows(() => supabase.from('user_company_views').select('user_id, company_id'), 'getAnalytics:companyViews', { safe: true }),
+      fetchAllRows(() => supabase.from('user_acquisition').select('user_id, referrer, utm_source, created_at'), 'getAnalytics:acquisition', { safe: true }),
+      fetchAllRows(() => supabase.from('user_company_views').select('user_id, company_id, created_at'), 'getAnalytics:companyViews', { safe: true }),
     ])
     const chat = (chatRows || []).map(fromDb) // -> { userId, createdAt }
     const favorites = favRows || []
@@ -953,34 +953,50 @@ export const db = {
     const activeByDay = Object.fromEntries(windowKeys.map(k => [k, new Set()]))
     for (const a of activity) if (activeByDay[a.active_date]) activeByDay[a.active_date].add(a.user_id)
 
-    // Per-company engagement (all-time). Clicks come from the company's view_count;
-    // bets/comments are attributed to a company via their event; chat & favorites via
-    // their own company_id.
+    // Per-company engagement, filtered to the selected page-level window so the "Stats by
+    // Company" table tracks the timeframe selector. Events/bets/comments/chat/favorites/viewers
+    // all carry timestamps and window precisely. Clicks (view_count) and shares (share_count)
+    // are running counters with no per-hit timestamp, so they stay lifetime totals.
+    const inRange = (iso) => { const k = dayKey(iso); return k != null && k >= windowStart }
+    const wEvents = events.filter(e => inRange(e.createdAt))
+    const wBets = bets.filter(b => inRange(b.createdAt))
+    const wComments = comments.filter(cm => inRange(cm.createdAt))
+    const wChat = chat.filter(m => inRange(m.createdAt))
+    const wFavs = favorites.filter(f => inRange(f.created_at))
+    const wViews = companyViews.filter(v => inRange(v.created_at))
+
     const eventCompany = new Map(events.map(e => [e.id, e.companyId]))
     const perCompany = {}
     const ensureCo = (id) => (perCompany[id] || (perCompany[id] = { events: 0, bets: 0, comments: 0, chatMessages: 0, favorites: 0 }))
-    for (const e of events) if (e.companyId) ensureCo(e.companyId).events++
-    for (const b of bets) { const cid = eventCompany.get(b.eventId); if (cid) ensureCo(cid).bets++ }
-    for (const cm of comments) { const cid = cm.companyId || eventCompany.get(cm.eventId); if (cid) ensureCo(cid).comments++ }
-    for (const m of chat) if (m.companyId) ensureCo(m.companyId).chatMessages++
-    for (const f of favorites) if (f.company_id) ensureCo(f.company_id).favorites++
+    for (const e of wEvents) if (e.companyId) ensureCo(e.companyId).events++
+    for (const b of wBets) { const cid = eventCompany.get(b.eventId); if (cid) ensureCo(cid).bets++ }
+    for (const cm of wComments) { const cid = cm.companyId || eventCompany.get(cm.eventId); if (cid) ensureCo(cid).comments++ }
+    for (const m of wChat) if (m.companyId) ensureCo(m.companyId).chatMessages++
+    for (const f of wFavs) if (f.company_id) ensureCo(f.company_id).favorites++
 
-    // Distinct users who viewed each company (per-user view tracking). The table already holds
-    // one row per (user_id, company_id), so a plain count per company is the unique-viewer count.
+    // Distinct users who viewed each company within the window (per-user view tracking).
     const viewersByCompany = {}
-    for (const v of companyViews) if (v.company_id) viewersByCompany[v.company_id] = (viewersByCompany[v.company_id] || 0) + 1
+    const viewersSeen = new Set()
+    for (const v of wViews) {
+      if (!v.company_id) continue
+      const key = v.user_id + '|' + v.company_id
+      if (viewersSeen.has(key)) continue
+      viewersSeen.add(key)
+      viewersByCompany[v.company_id] = (viewersByCompany[v.company_id] || 0) + 1
+    }
 
     const companyStats = companies.map(c => {
       const s = perCompany[c.id] || { events: 0, bets: 0, comments: 0, chatMessages: 0, favorites: 0 }
       return { id: c.id, name: c.name, slug: c.slug, clicks: c.viewCount || 0, shares: c.shareCount || 0, viewers: viewersByCompany[c.id] || 0, ...s }
     }).sort((a, b) => b.clicks - a.clicks)
 
-    // Acquisition: how users first found the site. Group by a normalized source — the UTM
-    // source when tagged, otherwise the referrer's host, otherwise "direct" (no referrer).
+    // Acquisition within the window: how users who first arrived in this range found the site.
+    // Grouped by a normalized source — UTM source when tagged, else the referrer host, else
+    // "direct" (no referrer). Acquisition rows carry created_at so they window precisely.
     const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null } }
     const sourceOf = (a) => (a.utm_source && String(a.utm_source).trim()) || hostOf(a.referrer) || 'direct'
     const bySource = {}
-    for (const a of acquisition) { const s = sourceOf(a); bySource[s] = (bySource[s] || 0) + 1 }
+    for (const a of acquisition) { if (!inRange(a.created_at)) continue; const s = sourceOf(a); bySource[s] = (bySource[s] || 0) + 1 }
     const trafficSources = Object.entries(bySource)
       .map(([source, count]) => ({ source, count }))
       .sort((a, b) => b.count - a.count || a.source.localeCompare(b.source))
@@ -1102,13 +1118,18 @@ export const db = {
       return cap(items)
     }
 
+    // Window start (YYYY-MM-DD) matching the page-level range, for range-filtered details.
+    const detailTodayKey = new Date().toISOString().slice(0, 10)
+    const detailWindowStart = new Date(new Date(detailTodayKey + 'T00:00:00Z').getTime() - (window - 1) * 86400000).toISOString().slice(0, 10)
+    const inDetailRange = (iso) => { const k = fmtDate(iso); return k && k >= detailWindowStart }
+
     // Users acquired from a given traffic source (e.g. "traffic:google" or "traffic:direct").
     if (metric.startsWith('traffic:')) {
       const source = metric.slice('traffic:'.length)
       const acq = await fetchAllRows(() => supabase.from('user_acquisition').select('user_id, referrer, landing_url, utm_source, utm_medium, utm_campaign, created_at'), 'detail:acquisition', { safe: true })
       const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '') } catch { return null } }
       const sourceOf = (a) => (a.utm_source && String(a.utm_source).trim()) || hostOf(a.referrer) || 'direct'
-      const items = (acq || []).filter(a => sourceOf(a) === source)
+      const items = (acq || []).filter(a => sourceOf(a) === source && inDetailRange(a.created_at))
         .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
         .map(a => {
           const u = userById.get(a.user_id)
@@ -1128,7 +1149,8 @@ export const db = {
         this.getCompanies(),
       ])
       const coName = new Map(companies.map(c => [c.id, c.name]))
-      const items = (rows || []).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      const items = (rows || []).filter(v => inDetailRange(v.created_at))
+        .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
         .map((v, i) => ({ id: `${v.user_id}:${v.company_id}:${i}`, primary: `${nameOf(userById.get(v.user_id), v.user_id)} → ${coName.get(v.company_id) || v.company_id}`, secondary: `${kindOf(userById.get(v.user_id))} · ${fmtDate(v.created_at)}` }))
       return cap(items)
     }

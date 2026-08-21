@@ -520,12 +520,12 @@ export const UserAnalytics = () => {
             )
           })()}
 
-          {/* Traffic sources — how users first found the site (UTM source, else referrer host,
-              else direct). Click a source to see the users acquired from it. */}
-          <ChartCard title="Traffic Sources">
+          {/* Traffic sources — how users who first arrived in the selected range found the
+              site (UTM source, else referrer host, else direct). Click a source to drill in. */}
+          <ChartCard title={`Traffic Sources · last ${rangeLabel}`}>
             {data.trafficSources && data.trafficSources.length > 0 ? (
               <RankBars
-                onSelect={(metric, label) => setDetail({ metric, title: label })}
+                onSelect={(metric, label) => setDetail({ metric, title: `${label} · last ${rangeLabel}` })}
                 rows={data.trafficSources.map(t => ({
                   label: t.source,
                   value: t.count,
@@ -534,17 +534,19 @@ export const UserAnalytics = () => {
               />
             ) : (
               <div className="py-6 text-center text-xs text-gray-400 dark:text-slate-500">
-                No acquisition data yet. New visitors' referrer / UTM source are recorded from when tracking went live.
+                {data.hasAcquisitionData
+                  ? `No new users found the site in the last ${rangeLabel}.`
+                  : "No acquisition data yet. New visitors' referrer / UTM source are recorded from when tracking went live."}
               </div>
             )}
           </ChartCard>
 
-          {/* Per-company breakdown */}
+          {/* Per-company breakdown — engagement columns reflect the selected range. */}
           <ChartCard
-            title="Stats by Company"
+            title={`Stats by Company · last ${rangeLabel}`}
             right={
               <button
-                onClick={() => setDetail({ metric: 'companyViews', title: 'Per-user company views' })}
+                onClick={() => setDetail({ metric: 'companyViews', title: `Per-user company views · last ${rangeLabel}` })}
                 className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
               >
                 Per-user views <ChevronRight className="w-3.5 h-3.5" />
@@ -552,6 +554,7 @@ export const UserAnalytics = () => {
             }
           >
             <CompanyTable rows={data.companyStats || []} />
+            <p className="text-[11px] text-gray-400 dark:text-slate-500 mt-2">Viewers, Events, Bets, Comments, Chat and Favorites reflect the last {rangeLabel}. Views and Shares are lifetime totals.</p>
           </ChartCard>
 
           <p className="text-xs text-gray-400 dark:text-slate-500 text-center">
