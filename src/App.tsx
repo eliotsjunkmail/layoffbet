@@ -324,7 +324,14 @@ const SiteGate = ({ children }: { children: ReactNode }) => {
   // Whether the invite code is required is a global server setting (synced on mount), so an
   // admin toggling it applies to everyone — not just their own browser.
   const codeRequired = useStore(s => s.appSettings.codeRequired)
-  const [unlocked, setUnlocked] = useState(() => localStorage.getItem(GATE_KEY) === '1')
+  const [unlocked, setUnlocked] = useState(() => {
+    if (localStorage.getItem(GATE_KEY) === '1') return true
+    // A signed-in / returning session bypasses the gate. Initialize unlocked synchronously
+    // when a session already exists so the always-dark gate screen never paints for one frame
+    // before the light app renders — this is what caused the dark-mode flash on load.
+    try { if (localStorage.getItem('layoff-bets-currentUser')) return true } catch { /* ignore */ }
+    return !!useStore.getState().currentUser
+  })
   const [launchDate, setLaunchDate] = useState(() => localStorage.getItem(LAUNCH_DATE_KEY) || DEFAULT_LAUNCH)
   const [input, setInput] = useState('')
   const [error, setError] = useState(false)
