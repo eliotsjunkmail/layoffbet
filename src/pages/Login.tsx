@@ -3,6 +3,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom'
 import { TrendingUp } from 'lucide-react'
 import { useStore } from '../store/useStore'
 import { Footer } from '../components/Footer'
+import { gaEvent } from '../utils/ga'
 
 const REMEMBER_KEY = 'next-layoff-remember'
 
@@ -72,6 +73,7 @@ export const Login = () => {
       console.log('[Login] Server sync complete, attempting authentication')
       const ok = login(username, password)
       if (ok) {
+        gaEvent('login', { method: 'password' })
         if (remember) {
           localStorage.setItem(REMEMBER_KEY, JSON.stringify({ username, password }))
         } else {
@@ -94,6 +96,7 @@ export const Login = () => {
       }
       const result = register(username, password)
       if (result.ok) {
+        gaEvent('sign_up', { method: 'password' })
         if (remember) {
           localStorage.setItem(REMEMBER_KEY, JSON.stringify({ username, password }))
         }

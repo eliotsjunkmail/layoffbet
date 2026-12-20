@@ -9,6 +9,7 @@ import { AddCompanyModal } from './components/AddCompanyModal'
 import { CompanyCreatedModal } from './components/CompanyCreatedModal'
 import { CompanyCodePrompt, requiredCompanyCode, isCompanyUnlocked } from './components/CompanyCodePrompt'
 import { getAcquisition } from './utils/acquisition'
+import { gaPageview, gaEvent } from './utils/ga'
 import type { ReactNode } from 'react'
 
 const API_BASE = ''
@@ -537,6 +538,7 @@ const SiteGate = ({ children }: { children: ReactNode }) => {
 
         const user = data
         console.log('[Gate] Successfully created anonymous user:', user.username, user.id)
+        gaEvent('sign_up', { method: 'anonymous' })
 
         // Store in localStorage. Persist the anon id under the key the migration path reads
         // (`lb-anon-user-id`) so that if this anonymous visitor later registers, their bets,
@@ -990,6 +992,17 @@ const ScrollToTop = () => {
   return null
 }
 
+// Sends a Google Analytics page_view on each client-side route change (no-op unless GA is
+// configured). Title is read on the next frame so route components have set document.title.
+const GAListener = () => {
+  const { pathname, search } = useLocation()
+  useEffect(() => {
+    const id = requestAnimationFrame(() => gaPageview(pathname + search))
+    return () => cancelAnimationFrame(id)
+  }, [pathname, search])
+  return null
+}
+
 const DataSync = () => {
   const syncCommentsFromServer = useStore(s => s.syncCommentsFromServer)
   const restoreSession = useStore(s => s.restoreSession)
@@ -1086,6 +1099,7 @@ export const App = () => (
   <BrowserRouter>
     <ThemeEffect />
     <ScrollToTop />
+    <GAListener />
     <DataSync />
     <CompanySuggestionsAlert />
     <ModerationQueueAlert />
