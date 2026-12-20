@@ -1,13 +1,19 @@
 // Google Analytics 4 (gtag.js) instrumentation.
 //
-// Driven entirely by the VITE_GA_MEASUREMENT_ID build-time env var (e.g. "G-XXXXXXXXXX").
-// When it isn't set, every function here is a silent no-op, so analytics is simply off in
-// local/dev or until a measurement ID is configured — nothing to rip out.
+// The Measurement ID resolves in this order:
+//   1. VITE_GA_MEASUREMENT_ID build-time env var (overrides everything), else
+//   2. the production default below (only in production builds), else
+//   3. nothing — in which case every function here is a silent no-op.
 //
-// Set it in a .env file or your host's environment:
-//   VITE_GA_MEASUREMENT_ID=G-XXXXXXXXXX
+// So analytics is ON by default in production and OFF in local dev (to avoid polluting the
+// property), and a Measurement ID is a public client-side identifier, not a secret.
+// Override or disable per-environment with VITE_GA_MEASUREMENT_ID.
 
-const GA_ID = (import.meta.env.VITE_GA_MEASUREMENT_ID as string | undefined)?.trim()
+const DEFAULT_PROD_GA_ID = 'G-72BWYYDKWV'
+
+const GA_ID =
+  (import.meta.env.VITE_GA_MEASUREMENT_ID as string | undefined)?.trim() ||
+  (import.meta.env.PROD ? DEFAULT_PROD_GA_ID : undefined)
 
 declare global {
   interface Window {
