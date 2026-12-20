@@ -371,9 +371,9 @@ export const useStore = create<StoreState>()(
       register: (username, password) => {
         if (!username || !password) return { ok: false, error: 'Username and password are required.' }
 
-        // Check locally first for immediate feedback on duplicate
-        const localExists = get().users.some(u => u.username && u.username.toLowerCase() === username.toLowerCase())
-        if (localExists) return { ok: false, error: 'Username already taken.' }
+        // No client-side duplicate pre-check: the locally-synced users list would false-block
+        // legitimate cases (e.g. upgrading an anonymous account that keeps its own username).
+        // The server is the authority on username uniqueness and handles the anon-upgrade path.
 
         // Register on server first (synchronous from user perspective, but validation is server-side)
         console.log('[Store] Registering user on server:', username)
